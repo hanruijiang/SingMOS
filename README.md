@@ -1,10 +1,8 @@
 # SingMOS-Pro
 
-Inference-only implementation of [SingMOS-Pro: A Comprehensive Benchmark for Singing Quality Assessment](https://arxiv.org/abs/2510.01812), a singing naturalness mean-opinion-score (MOS) predictor based on wav2vec2-large-ll60k.
+Inference implementation of [SingMOS-Pro: A Comprehensive Benchmark for Singing Quality Assessment](https://arxiv.org/abs/2510.01812), a singing naturalness mean-opinion-score (MOS) predictor based on wav2vec2-large-ll60k.
 
 ## Installation
-
-Install the inference dependencies in a Python environment supported by PyTorch and S3PRL:
 
 ```bash
 git clone https://github.com/hanruijiang/SingMOS.git
@@ -12,9 +10,7 @@ cd SingMOS
 pip install -r requirements.txt
 ```
 
-The requirements pin PyTorch and TorchAudio to matching 2.8.0 versions and S3PRL to 0.4.18 to avoid the removal of `torchaudio.set_audio_backend` in TorchAudio 2.9. This version combination has not yet been verified end-to-end with the published checkpoint.
-
-For the audio-loading example below, also install `librosa`:
+Install `librosa` for the audio-loading example:
 
 ```bash
 pip install librosa
@@ -22,7 +18,7 @@ pip install librosa
 
 ## Inference
 
-Inputs must be mono, 16 kHz waveforms. The first model load downloads the S3PRL backbone and the published SingMOS-Pro checkpoint.
+Inputs are 16 kHz mono waveforms. The first model load downloads the S3PRL backbone and SingMOS-Pro checkpoint.
 
 ```python
 import librosa
@@ -31,7 +27,7 @@ import torch
 model = torch.hub.load("hanruijiang/SingMOS", "singmos_pro", trust_repo=True)
 
 wave, _ = librosa.load("your_audio.wav", sr=16000, mono=True)
-wave = torch.from_numpy(wave).unsqueeze(0)  # [1, T]
+wave = torch.from_numpy(wave).unsqueeze(0)
 length = torch.tensor([wave.shape[-1]], dtype=torch.long)
 
 with torch.inference_mode():
@@ -40,13 +36,15 @@ with torch.inference_mode():
 print(f"Predicted MOS: {score.item():.4f}")
 ```
 
-- `audio`: a floating-point tensor of shape `[B, T]` or `[B, 1, T]`. The batch and waveform dimensions must be non-empty.
-- `audio_length`: an integer tensor of shape `[B]`, containing valid waveform lengths in samples. Each length must be positive and must not exceed `T`.
-- `domain_id`: an optional integer tensor of shape `[B]`, with values in the range 0–5. If omitted, domain ID 1 is used for every waveform.
+- `audio`: floating-point tensor of shape `[B, T]` or `[B, 1, T]`, automatically converted to the backbone's dtype.
+- `audio_length`: integer tensor of shape `[B]`, with valid lengths in samples from 1 to `T`.
+- `domain_id`: optional integer tensor of shape `[B]`, with values 0–5 (default: 1).
 
-The output has shape `[B]`, with predicted MOS values in the range 1–5. The published model uses an unmasked frame mean; for clips of different durations, score them individually to avoid padding-dependent pooling.
+The output is a tensor of shape `[B]` containing MOS values between 1 and 5. For clips of different durations, score them individually to avoid padding-dependent pooling.
 
-For a local checkout and a local SingMOS-Pro checkpoint:
+For CUDA inference, move the model and audio tensor to the same CUDA device.
+
+### Local checkpoint
 
 ```python
 model = torch.hub.load(
@@ -55,16 +53,14 @@ model = torch.hub.load(
 )
 ```
 
-When loading a local SingMOS-Pro checkpoint, set `pretrained=False` and provide `model_path`. Providing `model_path` with `pretrained=True` raises a `ValueError`.
+The S3PRL backbone must be available locally or downloadable. SingMOS-Pro checkpoints are loaded as state dictionaries using `weights_only=True`.
 
-The S3PRL backbone still needs to be available (downloaded or cached). To use CUDA, move the model and input tensors to the same device.
-
-## Reference
+## References
 
 - Paper: [SingMOS-Pro](https://arxiv.org/abs/2510.01812)
 - Dataset: [TangRain/SingMOS-Pro](https://huggingface.co/datasets/TangRain/SingMOS-Pro)
-- Original implementation: [SingMOS](https://github.com/South-Twilight/SingMOS) and [SingMOS-Predictor](https://github.com/South-Twilight/SingMOS-Predictor)
-- Model architecture reference: [sheet](https://github.com/unilight/sheet)
+- Implementation: [SingMOS](https://github.com/South-Twilight/SingMOS) and [SingMOS-Predictor](https://github.com/South-Twilight/SingMOS-Predictor)
+- Model architecture: [sheet](https://github.com/unilight/sheet)
 
 ```bibtex
 @misc{tang2025singmosprocomprehensivebenchmarksinging,

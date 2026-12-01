@@ -1,7 +1,4 @@
-"""Inference architecture for the released SingMOS-Pro checkpoint.
-
-Reference: https://github.com/unilight/sheet
-"""
+"""SingMOS-Pro singing naturalness predictor."""
 
 import torch
 import torch.nn as nn
@@ -23,43 +20,7 @@ class SSL_Model(nn.Module):
         self.ssl_model = S3PRLUpstream("wav2vec2_large_ll60k")
 
     def forward(self, wav, wav_length):
-        if not isinstance(wav, torch.Tensor):
-            raise TypeError("Audio must be a torch.Tensor.")
-        if not wav.is_floating_point():
-            raise TypeError("Audio must have a floating-point dtype.")
-
-        if wav.ndim == 3:
-            if wav.size(1) != 1:
-                raise ValueError(
-                    "Expected mono audio [B, 1, T], "
-                    f"got shape {tuple(wav.shape)}."
-                )
-            wav = wav.squeeze(1)
-        elif wav.ndim != 2:
-            raise ValueError(
-                "Expected audio [B, T] or [B, 1, T], "
-                f"got shape {tuple(wav.shape)}."
-            )
-
-        if wav.size(0) == 0 or wav.size(1) == 0:
-            raise ValueError("Audio batch and waveforms must not be empty.")
-
-        if not isinstance(wav_length, torch.Tensor):
-            raise TypeError("wav_length must be a torch.Tensor.")
-        if wav_length.dtype not in _INTEGER_DTYPES:
-            raise TypeError("wav_length must have an integer dtype.")
-        if wav_length.shape != (wav.size(0),):
-            raise ValueError(
-                "wav_length must have shape [B] matching the audio batch."
-            )
-
-        wav_length = wav_length.to(dtype=torch.long)
-        if ((wav_length <= 0) | (wav_length > wav.size(1))).any():
-            raise ValueError(
-                "wav_length must contain positive lengths "
-                "not exceeding the waveform size."
-            )
-
+        wav = wav.to(dtype=next(self.ssl_model.parameters()).dtype)
         ssl_features, _ = self.ssl_model(wav, wav_length)
         return ssl_features[-1]
 
@@ -80,53 +41,55 @@ class Projection_Layer(nn.Module):
 
 
 class MOS_Predictor(nn.Module):
-    """Predict singing naturalness MOS with the released SingMOS-Pro model."""
+    """Predict singing naturalness MOS."""
 
     def __init__(self):
         super().__init__()
-        # Keep module names and dimensions compatible with the published weights.
         self.ssl_model = SSL_Model()
         self.domain_emb = nn.Embedding(6, 128)
         self.decoder = Projection_Layer()
 
     def forward(self, audio, audio_length, *, domain_id=None):
-        """Return one MOS per 16 kHz mono waveform.
+        """Score 16 kHz mono waveforms of shape [B, T] or [B, 1, T]."""
+        if not isinstance(audio, torch.Tensor) or not audio.is_floating_point():
+            raise TypeError("audio must be a floating-point tensor.")
+        if audio.ndim == 3 and audio.size(1) == 1:
+            audio = audio.squeeze(1)
+        if audio.ndim != 2 or audio.numel() == 0:
+            raise ValueError("Expected non-empty mono audio [B, T] or [B, 1, T].")
 
-        audio: floating-point tensor of shape [B, T] or [B, 1, T].
-        audio_length: integer tensor of shape [B], in samples.
-        domain_id: optional integer tensor of shape [B],
-            with values from 0 to 5. Defaults to 1.
-        """
+        batch_size, num_samples = audio.shape
+        if (
+            not isinstance(audio_length, torch.Tensor)
+            or audio_length.dtype not in _INTEGER_DTYPES
+        ):
+            raise TypeError("audio_length must be an integer tensor.")
+        if audio_length.shape != (batch_size,):
+            raise ValueError("audio_length must have shape [B].")
+        audio_length = audio_length.to(dtype=torch.long)
+        if ((audio_length <= 0) | (audio_length > num_samples)).any():
+            raise ValueError("audio_length must be positive and not exceed T.")
+
+        if domain_id is not None:
+            if (
+                not isinstance(domain_id, torch.Tensor)
+                or domain_id.dtype not in _INTEGER_DTYPES
+            ):
+                raise TypeError("domain_id must be an integer tensor.")
+            if domain_id.shape != (batch_size,):
+                raise ValueError("domain_id must have shape [B].")
+            domain_id = domain_id.to(dtype=torch.long)
+            if ((domain_id < 0) | (domain_id >= self.domain_emb.num_embeddings)).any():
+                raise ValueError("domain_id must be between 0 and 5.")
+
         x = self.ssl_model(audio, audio_length)
 
         if domain_id is None:
-            domain_id = torch.ones(
-                x.size(0), dtype=torch.long, device=x.device
-            )
+            domain_id = torch.ones(batch_size, dtype=torch.long, device=x.device)
         else:
-            if not isinstance(domain_id, torch.Tensor):
-                raise TypeError("domain_id must be a torch.Tensor.")
-            if domain_id.dtype not in _INTEGER_DTYPES:
-                raise TypeError("domain_id must have an integer dtype.")
-            if domain_id.shape != (x.size(0),):
-                raise ValueError(
-                    "domain_id must have shape [B] matching the audio batch."
-                )
-
-            domain_id = domain_id.to(dtype=torch.long)
-            if (
-                (domain_id < 0)
-                | (domain_id >= self.domain_emb.num_embeddings)
-            ).any():
-                raise ValueError(
-                    f"domain_id must be between 0 and "
-                    f"{self.domain_emb.num_embeddings - 1}."
-                )
             domain_id = domain_id.to(device=x.device)
 
         domain_feat = self.domain_emb(domain_id)
         domain_feat = domain_feat.unsqueeze(1).expand(-1, x.size(1), -1)
         x = torch.cat((x, domain_feat), dim=-1)
-
-        # Preserve the released model's unmasked frame mean.
         return self.decoder(x).squeeze(-1).mean(dim=1)
