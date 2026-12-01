@@ -2,6 +2,9 @@
 
 dependencies = ["torch", "s3prl"]
 
+import os
+import typing
+
 import torch
 
 from singmos.ssl_mos.singmos_pro import MOS_Predictor as _MOS_Predictor
@@ -13,12 +16,21 @@ _CHECKPOINT_URL = (
 )
 
 
-def singmos_pro(pretrained: bool = True, *, model_path=None, progress: bool = True) -> _MOS_Predictor:
+def singmos_pro(
+    pretrained: bool = True,
+    *,
+    model_path: typing.Optional[typing.Union[str, os.PathLike]] = None,
+    progress: bool = True,
+) -> _MOS_Predictor:
     """Load SingMOS-Pro weights from the release or a local checkpoint.
 
+    Set pretrained=False when providing a local model_path.
     The returned model is in evaluation mode on CPU. Use model.to(device)
     to move it to another device.
     """
+    if pretrained and model_path is not None:
+        raise ValueError("When model_path is provided, set pretrained=False.")
+
     if not pretrained and model_path is None:
         raise ValueError("When pretrained=False, please provide a valid model_path.")
 

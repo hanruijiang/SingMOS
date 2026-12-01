@@ -12,6 +12,8 @@ cd SingMOS
 pip install -r requirements.txt
 ```
 
+The requirements pin PyTorch and TorchAudio to matching 2.8.0 versions and S3PRL to 0.4.18 to avoid the removal of `torchaudio.set_audio_backend` in TorchAudio 2.9. This version combination has not yet been verified end-to-end with the published checkpoint.
+
 For the audio-loading example below, also install `librosa`:
 
 ```bash
@@ -38,7 +40,11 @@ with torch.inference_mode():
 print(f"Predicted MOS: {score.item():.4f}")
 ```
 
-The input tensor may have shape `[B, T]` or `[B, 1, T]`, and lengths must have shape `[B]` (in samples). The output has shape `[B]`, with scores in the range 1–5. The default domain ID is 1. The published model uses an unmasked frame mean; for clips of different durations, score them individually to avoid padding-dependent pooling.
+- `audio`: a floating-point tensor of shape `[B, T]` or `[B, 1, T]`. The batch and waveform dimensions must be non-empty.
+- `audio_length`: an integer tensor of shape `[B]`, containing valid waveform lengths in samples. Each length must be positive and must not exceed `T`.
+- `domain_id`: an optional integer tensor of shape `[B]`, with values in the range 0–5. If omitted, domain ID 1 is used for every waveform.
+
+The output has shape `[B]`, with predicted MOS values in the range 1–5. The published model uses an unmasked frame mean; for clips of different durations, score them individually to avoid padding-dependent pooling.
 
 For a local checkout and a local SingMOS-Pro checkpoint:
 
@@ -48,6 +54,8 @@ model = torch.hub.load(
     pretrained=False, model_path="/path/to/checkpoint.pth",
 )
 ```
+
+When loading a local SingMOS-Pro checkpoint, set `pretrained=False` and provide `model_path`. Providing `model_path` with `pretrained=True` raises a `ValueError`.
 
 The S3PRL backbone still needs to be available (downloaded or cached). To use CUDA, move the model and input tensors to the same device.
 
